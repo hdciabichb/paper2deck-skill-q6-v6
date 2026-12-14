@@ -21,15 +21,16 @@
 
 | 资产 | 作用 |
 | --- | --- |
-| `SKILL.md` | 五条铁律 + 4 阶段工作流（预算 64 请求 / 900 秒）+ 可直接复制的 `python-pptx` 片段（安全清样页、空占位符清理、按框自适应字号、`<a:ea>` 中文字体注入、等比插图） |
-| `scripts/ppt_eye.py` | 单文件纯 CLI，四个子命令：`env-check` / `deep-inspect` / `extract-pdf-figures` / `render-and-see` / `validate`，只依赖 `python-pptx`、`PyMuPDF`、`Pillow`、`lxml`，可选 `soffice` + `pdftoppm` |
-| `references/RUBRIC_AND_FALLBACKS.md` | 16 项交付前自检表 + 矢量图/无渲染器两类分级回退 |
+| `SKILL.md` | 五条铁律 + 4 阶段工作流（预算 64 请求 / 900 秒）+「`render-and-see` 结果怎么看」字段口径表 + 可直接复制的 `python-pptx` 片段（安全清样页、空占位符清理、按框自适应字号、`<a:ea>` 中文字体注入、等比插图） |
+| `scripts/ppt_eye.py` | 单文件纯 CLI（v6.0.0），六个子命令：`env-check` / `deep-inspect` / `extract-pdf-figures` / `render-and-see` / `diff` / `validate`，只依赖 `python-pptx`、`PyMuPDF`、`Pillow`、`lxml`，可选 `soffice` + `pdftoppm` |
+| `references/RUBRIC_AND_FALLBACKS.md` | 16 项交付前自检表 + 矢量图/无渲染器两类分级回退 + 「CLI 字段 ↔ 自检项」对应表 |
+| `tests/test_smoke.py` | 6 项冒烟回归测试，全部用合成素材，不需要 `soffice`、不需要平台案例，可在容器内直接跑 |
 
 **关键流程**
 
 1. **探环境**：`env-check` 一次报出可用库、CLI 工具、容器内实测中文字体名（字体名必须来自实测，不能猜）。
 2. **查模板**：`deep-inspect` 读出 `theme1.xml` 主题色与字体、`keep_out_zones`（母版非占位符装饰区坐标）、全部版式占位符真实英寸坐标，以及起始稿已有哪些数字 token。
-3. **抽真图**：`extract-pdf-figures` 按 xref 去重导出论文位图并记录页码/像素/长宽比；矢量图按 SKILL.md 指示用 `page.get_pixmap(clip=..., dpi=200)` 精裁。
+3. **抽真图**：`extract-pdf-figures` 按 xref 去重导出论文位图并记录页码/像素/长宽比；对**没有位图 XObject 的页**按 `--vec-page-dpi`（默认 150）整页栅格化兜底，条目 `kind="page_render_fallback"`、页码记入 `vector_fallback_pages[]`——避免“页面上有图但脚本说 0 张”的误判；矢量图仍按 SKILL.md 用 `page.get_pixmap(clip=..., dpi=200)` 精裁。
 4. **成稿**：Assertion-Evidence 结构，页标题写结论，正文 3–5 条要点，页底标出处，内容页配互补备注（不复读页面）。
 5. **回测**：`render-and-see` 在真实导出的 PDF 上做行级几何检查（重叠、四边越界、装饰区碰撞）并统计空占位符、图片畸变、`ea_font_ok`、`notes_coverage`、标题纵向漂移、起始稿 token 保留率；有问题改完重渲染。
 6. **收口**：`validate` 对齐 `case.json` 的 `output_contract`，缺字段即报出，避免 `result.json` 结构不合契约。
@@ -49,19 +50,28 @@
 
 **必须说明的边界：本版本尚未取得平台正式测评（Harbor）结果，也没有基础 Agent 的同案例对照 `result.json`，因此不给出任何“提升 X 倍 / 省 Y 分钟”的乘数。** 下面只列本机真实执行过的自测，输入均为合成素材，仅用于证明链路可跑，**不是固定案例的运行结果**。
 
-| 自测项 | 真实输出（本机 Windows，Python 3.13.14） |
+| 自测项 | 真实输出（本机 Windows，Python 3.13.14，CLI v6.0.0） |
 | --- | --- |
-| `env-check` | `pptx 1.0.2`、`pymupdf 1.24.14`、`PIL 13.0.0`、`lxml 6.2.1` 可用；`soffice/pdftoppm/pdftotext` 未安装；实测中文字体含 `SimHei`、`Microsoft YaHei`、`Noto Sans SC` |
+| `env-check` | `tool_version=6.0.0`；`pptx 1.0.2`、`pymupdf 1.24.14`、`PIL 13.0.0`、`lxml 6.2.1` 可用；`soffice/pdftoppm/pdftotext` 未安装；实测中文字体含 `SimHei`、`Microsoft YaHei`、`Noto Sans SC` |
 | `deep-inspect` | 16:9 起始稿：`13.333 × 7.5 in`，读出 `theme.colors`/`theme.fonts`、11 个 `slide_layouts` 及其占位符坐标、2 页既有样页清单 |
-| `extract-pdf-figures` | 从合成 PDF 抽出 1 张 400×300 位图（`page1_fig0_400x300.png`），长宽比 1.3333 |
-| `render-and-see`（结构层） | 2 页成稿：`master_inheritance_ratio=1.0`、`unused_placeholders=0`、`max_aspect_distortion_pct=0.0`、`ea_font_ok=true`、`notes_coverage=1.0`、`title_vertical_drift_in=0.0`、`missing_source_tokens=[]`，`warnings=["soffice_or_pdftoppm_not_available"]`、`pdf_geometry_eye=null` —— 即：几何眼因缺渲染器未执行，如实留空而不是伪造通过 |
+| `extract-pdf-figures` | 合成 PDF：第 1 页位图 → `page1_fig0_400x300.png`（`kind=embedded_bitmap`，长宽比 1.3333）；第 2 页纯矢量 → 走兜底 `page2_full_100dpi.png`（`kind=page_render_fallback`），`vector_fallback_pages=[2]` |
+| `render-and-see`（结构层） | 2 页成稿：`status=partial`、`master_inheritance_ratio=1.0`、`unused_placeholders=0`、`max_aspect_distortion_pct=0.0`、`ea_font_ok=true`、`content_slides=1`、`notes_coverage=1.0`、`notes_missing_slides=[]`、`title_vertical_drift_in=0.0`、`missing_source_tokens=[]`、`pdf_geometry_eye=null` —— 几何眼因缺渲染器未执行，如实留空而不是伪造通过 |
+| `render-and-see`（缺备注） | 同一稿删掉备注后：`notes_coverage=0.0`、`notes_missing_slides=[2]`、`issues=["content_slides_missing_speaker_notes: [2]"]`、`passed=false` —— 不再出现“备注缺失却判通过” |
+| `validate` | 契约缺 `status` 且输出目录无 PPTX/预览 → `valid=false`、`status=invalid`，同时报 `missing_output_contract_keys`、`no_editable_deck_in_output_dir`、`no_rendered_preview_pdf_or_png_in_output_dir`；补齐后 `valid=true`、`status=ok`、`previews=["deck.pdf"]` |
+| `tests/test_smoke.py` | `python3 -B -m unittest discover -s tests -v` → **6 tests, OK**（约 6 s，合成素材，无需 `soffice`） |
 
-**这些自测能说明什么**：CLI 在无渲染器的容器里不会崩，会降级并显式告警；模板继承、空框清理、中文东亚字体、备注覆盖、起始稿 token 保留这些“可机械核验”的项能一次跑出数值，不必靠人工目测。
+**这些自测能说明什么**：CLI 在无渲染器的容器里不会崩，会降级并显式告警；模板继承、空框清理、中文东亚字体、备注覆盖、起始稿 token 保留这些“可机械核验”的项能一次跑出数值，不必靠人工目测；同一套断言可在容器里重复，用于回归。
 **这些自测不能说明什么**：不能说明真实论文上的页级准确性、主线质量或相对基础 Agent 的增益——那需要平台 3 个固定案例的实际运行，本包不提供也未编造。
+
+**本轮为自洽性补的三处口径**（都属于“自检不能说谎”，不是效果宣称）：
+
+1. `render-and-see` 的 `notes_coverage` 改为以**内容页（第 2 页起）**为分母，缺备注的页码进 `issues` 并让 `passed=false`，与自检矩阵第 14 项对齐（旧口径把封面计入分母，且缺备注仍 `passed=true`）。
+2. 新增 `status` 字段：`ok` = 真实渲染出 PDF 且几何眼已执行；`partial` = 缺 `soffice`/`pdftoppm` 或渲染失败。`passed` 只表示 `issues` 为空，避免“`pdf_geometry_eye=null` 却被读成通过”。
+3. `validate --output-dir` 从“解析了但不用”变为实际检查成稿与 PDF/PNG 预览是否存在；`extract-pdf-figures` 增加矢量页兜底，避免页面上有图而脚本报 0 张。
 
 ## 四、递交合规自查
 
-- 全部为 UTF-8 文本：`SKILL.md`、`SUBMISSION.md`、`README.md`、`GITHUB_URL.txt`、`references/*.md`、`examples/*.md`、`scripts/*.py`。
+- 全部为 UTF-8 文本：`SKILL.md`、`SUBMISSION.md`、`README.md`、`GITHUB_URL.txt`、`references/*.md`、`examples/*.md`、`scripts/*.py`、`tests/*.py`。
 - 无 PDF/DOCX/PPTX 等二进制成品；无符号链接；无 `__pycache__`/`.pyc`。
 - 单文件 < 500 KB，总量 < 2 MB，文件数 < 50。
 - 文件内不含账号凭证或 API Key。
@@ -73,7 +83,8 @@
 ```bash
 python3 -B scripts/ppt_eye.py env-check
 python3 -B scripts/ppt_eye.py deep-inspect --pptx /input/<template.pptx> [--starting /input/<start.pptx>]
-python3 -B scripts/ppt_eye.py extract-pdf-figures --pdf /input/<paper.pdf> --out-dir /app/work/extracted_figs
+python3 -B scripts/ppt_eye.py extract-pdf-figures --pdf /input/<paper.pdf> --out-dir /app/work/extracted_figs [--vec-page-dpi 150]
 python3 -B scripts/ppt_eye.py render-and-see --pptx /app/output/<deck>.pptx --out-dir /app/work/previews --template /input/<template.pptx>
 python3 -B scripts/ppt_eye.py validate --result /app/output/result.json --case /input/case.json --output-dir /app/output
+python3 -B -m unittest discover -s tests -v   # 6 项冒烟回归
 ```

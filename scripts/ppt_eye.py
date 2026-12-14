@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Unified zero-import pure-CLI PPT Geometry Eye, PDF Figure Extractor, Theme/Keepout Inspector & Validator for Family B 06-09 (v5.0)."""
+"""Unified pure-CLI PPT Geometry Eye, PDF Figure Extractor, Theme/Keepout Inspector & Validator for Family B 06-09 (v6.0).
+
+子命令：env-check / extract-pdf-figures / deep-inspect / render-and-see / diff / validate
+所有子命令统一输出 JSON，并且非阻塞（发现问题写进 issues/warnings 后仍返回 0）。
+"""
 
 from __future__ import annotations
 
@@ -19,6 +23,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 sys.dont_write_bytecode = True
+
+TOOL_VERSION = "6.0.0"
 
 KEY_TOKEN_RE = re.compile(
     r"(?:\b(?:Fig(?:ure)?\.?\s*\d+[A-Za-z]?|Table\s*\d+|Eq\.?\s*\d+)\b|[pn]\s*[=<>≤≥]\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*%)",
@@ -183,6 +189,7 @@ def _inventory_deck(prs: Any) -> Dict[str, Any]:
 def cmd_env_check(_: argparse.Namespace) -> int:
     print(json.dumps({
         "command": "env-check",
+        "tool_version": TOOL_VERSION,
         "python_version": sys.version.split()[0],
         "python_libs": {m: probe_module(m) for m in ("pptx", "pymupdf", "pdfplumber", "PIL", "lxml")},
         "cli_tools": {t: bool(shutil.which(t)) for t in ("soffice", "libreoffice", "pdftoppm", "pdftotext", "fc-list")},
@@ -202,8 +209,9 @@ def cmd_extract_pdf_figures(args: argparse.Namespace) -> int:
         print(json.dumps({"command": "extract-pdf-figures", "error": "pymupdf_unavailable"}, ensure_ascii=False, indent=2))
         return 0
     doc = pymupdf.open(str(pdf_p))
-    extracted, seen_xrefs = [], set()
+    extracted, seen_xrefs, vec_pages = [], set(), []
     for pno, page in enumerate(doc, start=1):
+        page_hits = 0
         for idx, info in enumerate(page.get_images(full=True)):
             xref = info[0]
             if xref in seen_xrefs:
@@ -217,10 +225,19 @@ def cmd_extract_pdf_figures(args: argparse.Namespace) -> int:
                 pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
             out_f = out_dir / f"page{pno}_fig{idx}_{pix.width}x{pix.height}.png"
             pix.save(str(out_f))
-            extracted.append({"file": str(out_f), "page": pno, "width_px": pix.width, "height_px": pix.height, "aspect_ratio": round(pix.width / max(1, pix.height), 4)})
+            extracted.append({"file": str(out_f), "page": pno, "width_px": pix.width, "height_px": pix.height, "aspect_ratio": round(pix.width / max(1, pix.height), 4), "kind": "embedded_bitmap"})
+            page_hits += 1
             pix = None
+        if page_hits == 0 and args.vec_page_dpi and args.vec_page_dpi > 0:
+            # 该页无可用位图 XObject：整页栅格化兜底，供矢量图/纯文字页裁剪定位
+            pm = page.get_pixmap(dpi=args.vec_page_dpi)
+            out_f = out_dir / f"page{pno}_full_{args.vec_page_dpi}dpi.png"
+            pm.save(str(out_f))
+            extracted.append({"file": str(out_f), "page": pno, "width_px": pm.width, "height_px": pm.height, "aspect_ratio": round(pm.width / max(1, pm.height), 4), "kind": "page_render_fallback"})
+            vec_pages.append(pno)
+            pm = None
     doc.close()
-    print(json.dumps({"command": "extract-pdf-figures", "pdf": str(pdf_p), "count": len(extracted), "figures": extracted}, ensure_ascii=False, indent=2))
+    print(json.dumps({"command": "extract-pdf-figures", "pdf": str(pdf_p), "count": len(extracted), "vector_fallback_pages": vec_pages, "figures": extracted}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -352,6 +369,7 @@ def cmd_render_and_see(args: argparse.Namespace) -> int:
             warnings.append("soffice_or_pdftoppm_not_available")
 
     non_blank, unused_phs, notes_cnt, cjk_missing_ea = 0, 0, 0, 0
+    content_slides, notes_missing = 0, []
     max_dist_pct = 0.0
     title_tops: List[float] = []
     for s_idx, sl in enumerate(prs.slides, start=1):
@@ -362,10 +380,15 @@ def cmd_render_and_see(args: argparse.Namespace) -> int:
             if t_in is not None:
                 title_tops.append(t_in)
         try:
-            if sl.has_notes_slide and sl.notes_slide.notes_text_frame.text.strip():
-                notes_cnt += 1
+            has_notes = bool(sl.has_notes_slide and sl.notes_slide.notes_text_frame.text.strip())
         except Exception:
-            pass
+            has_notes = False
+        if s_idx > 1:  # 首页为封面，按题面只对内容页要求演讲备注
+            content_slides += 1
+            if has_notes:
+                notes_cnt += 1
+            else:
+                notes_missing.append(s_idx)
         for ph in sl.placeholders:
             if ph.has_text_frame and not ph.text_frame.text.strip():
                 unused_phs += 1
@@ -429,18 +452,28 @@ def cmd_render_and_see(args: argparse.Namespace) -> int:
         issues.append(f"unused_empty_placeholders_remaining: {unused_phs}")
     if cjk_missing_ea > 0:
         warnings.append(f"cjk_runs_missing_a_ea: {cjk_missing_ea}")
+    if notes_missing:
+        issues.append(f"content_slides_missing_speaker_notes: {notes_missing}")
 
     sc = len(prs.slides)
     drift = round(max(title_tops) - min(title_tops), 3) if len(title_tops) >= 2 else 0.0
+    notes_coverage = round(notes_cnt / content_slides, 3) if content_slides else 1.0
+    status = "ok" if (rendered_now and pdf_eye and pdf_eye.get("inspected")) else "partial"
+    if status != "ok":
+        warnings.append("status_partial_no_rendered_pdf_geometry_eye")
     print(json.dumps({
         "command": "render-and-see",
+        "tool_version": TOOL_VERSION,
+        "status": status,
         "slide_count": sc,
         "rendered_now": rendered_now,
         "master_inheritance_ratio": round(non_blank / sc, 3) if sc else 0.0,
         "unused_placeholders": unused_phs,
         "max_aspect_distortion_pct": round(max_dist_pct, 3),
         "ea_font_ok": cjk_missing_ea == 0,
-        "notes_coverage": round(notes_cnt / sc, 3) if sc else 0.0,
+        "content_slides": content_slides,
+        "notes_coverage": notes_coverage,
+        "notes_missing_slides": notes_missing,
         "title_vertical_drift_in": drift,
         "missing_source_tokens": missing_tokens,
         "pdf_geometry_eye": pdf_eye,
@@ -499,18 +532,40 @@ def cmd_validate(args: argparse.Namespace) -> int:
     missing = [k for k in extract_contract_keys(case_obj.get("output_contract")) if k not in res_obj]
     if missing:
         issues.append(f"missing_output_contract_keys: {missing}")
-    print(json.dumps({"command": "validate", "missing_contract_keys": missing, "warnings": warnings, "issues": issues, "valid": len(issues) == 0}, ensure_ascii=False, indent=2))
+    out_dir = Path(args.output_dir) if args.output_dir else None
+    previews: List[str] = []
+    if out_dir is not None:
+        if not out_dir.is_dir():
+            warnings.append(f"output_dir_not_found: {out_dir}")
+        else:
+            decks = sorted(p for p in out_dir.rglob("*") if p.suffix.lower() in (".pptx", ".ppt"))
+            previews = sorted(p.relative_to(out_dir).as_posix() for p in out_dir.rglob("*") if p.suffix.lower() in (".pdf", ".png"))
+            if not decks:
+                issues.append("no_editable_deck_in_output_dir")
+            if not previews:
+                issues.append("no_rendered_preview_pdf_or_png_in_output_dir")
+    print(json.dumps({
+        "command": "validate",
+        "tool_version": TOOL_VERSION,
+        "status": "ok" if len(issues) == 0 else "invalid",
+        "missing_contract_keys": missing,
+        "previews": previews,
+        "warnings": warnings,
+        "issues": issues,
+        "valid": len(issues) == 0,
+    }, ensure_ascii=False, indent=2))
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Unified pure-CLI PPT Geometry Eye for Family B (v5.0)")
+    p = argparse.ArgumentParser(description=f"Unified pure-CLI PPT Geometry Eye for Family B 06-09 (v{TOOL_VERSION})")
     sub = p.add_subparsers(dest="subcmd", required=True)
     sub.add_parser("env-check").set_defaults(func=cmd_env_check)
     ex = sub.add_parser("extract-pdf-figures")
     ex.add_argument("--pdf", required=True)
     ex.add_argument("--out-dir", required=True)
     ex.add_argument("--min-px", type=int, default=80)
+    ex.add_argument("--vec-page-dpi", type=int, default=150, help="无位图 XObject 的页面按此 dpi 整页栅格化兜底；0 表示关闭")
     ex.set_defaults(func=cmd_extract_pdf_figures)
     di = sub.add_parser("deep-inspect")
     di.add_argument("--pptx", required=True)

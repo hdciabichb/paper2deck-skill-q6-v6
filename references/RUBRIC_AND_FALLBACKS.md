@@ -14,9 +14,20 @@
 11. 图片严格等比缩放（`max_aspect_distortion_pct < 0.5%`）。
 12. 数值、单位与图号与源论文一致（Mode B `missing_source_tokens == []`）。
 13. 跨页标题坐标（`title_vertical_drift_in <= 0.35`）、出处注脚、页码整册一致。
-14. 全内容页配写互补非复读演讲备注（`notes_coverage == 1.0`）。
+14. 全内容页（第 2 页起）配写互补非复读演讲备注（`notes_coverage == 1.0`、`notes_missing_slides == []`）。
 15. `/app/output/result.json` 填全 `case_id`、`output_contract`、`slide_evidence_mapping[]` 与 `fidelity_report`。
-16. 缺图或无 `soffice` 时如实记入 `uncertainty[]` 并置 `status="partial"`。
+16. 缺图或无 `soffice` 时如实记入 `uncertainty[]` 并置 `status="partial"`（`render-and-see` 的 `status` 字段同步为 `partial`，`pdf_geometry_eye` 为 `null`）。
+
+## 一之二、CLI 字段与自检项的对应
+
+| CLI | 字段 | 对应自检项 |
+| --- | --- | --- |
+| `deep-inspect` | `theme` / `keep_out_zones` / `layouts` | 5、7、13 |
+| `extract-pdf-figures` | `figures[].kind`（`embedded_bitmap` / `page_render_fallback`）、`vector_fallback_pages` | 4、11 |
+| `render-and-see` | `master_inheritance_ratio`、`unused_placeholders`、`ea_font_ok`、`notes_coverage`、`notes_missing_slides`、`title_vertical_drift_in`、`max_aspect_distortion_pct`、`pdf_geometry_eye`、`missing_source_tokens`、`status` | 5、6、8、9、10、11、12、13、14、16 |
+| `validate` | `missing_contract_keys`、`previews`、`valid` | 15 |
+
+`passed` 只表示“`issues` 为空”，**不包含**渲染是否成功；渲染缺失只看 `status`。
 
 ## 二、合成教学示例与分级回退（【合成教学示例】，切勿带入正式病例）
 - **端到端流程**：`deep-inspect` 16:9 `/input/tpl.pptx` 与主题色 → `extract-pdf-figures` 提取 3 张论文图 → 用 Cover(`0`)、Title+Content(`1`)、Two-Content(`3`) 与 Title-Only(`5`) 建 6 页 8 分钟汇报 → `render-and-see` 确认零重叠/溢框/空框后输出 `result.json`。

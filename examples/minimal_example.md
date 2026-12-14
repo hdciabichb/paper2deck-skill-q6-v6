@@ -49,20 +49,26 @@ python3 -B scripts/ppt_eye.py validate \
 `extract-pdf-figures`：
 
 ```json
-{"command": "extract-pdf-figures", "count": 2,
- "figures": [{"file": "/app/work/extracted_figs/page2_fig0_1600x900.png", "page": 2, "width_px": 1600, "height_px": 900, "aspect_ratio": 1.7778}]}
+{"command": "extract-pdf-figures", "count": 2, "vector_fallback_pages": [3],
+ "figures": [
+   {"file": "/app/work/extracted_figs/page2_fig0_1600x900.png", "page": 2, "width_px": 1600, "height_px": 900, "aspect_ratio": 1.7778, "kind": "embedded_bitmap"},
+   {"file": "/app/work/extracted_figs/page3_full_150dpi.png", "page": 3, "width_px": 1654, "height_px": 2339, "aspect_ratio": 0.7071, "kind": "page_render_fallback"}
+ ]}
 ```
+
+第 3 页的机制图是矢量对象，`extract-pdf-figures` 抓不到位图，于是按 `--vec-page-dpi` 整页兜底；成稿时再按图注坐标 `get_pixmap(clip=rect, dpi=200)` 精裁（见 `SKILL.md` 铁律 1）。
 
 `render-and-see`（按页 1 结论式标题：*“Catalyst B raises conversion by 24.3% vs. SOTA”*）：
 
 ```json
 {
-  "command": "render-and-see", "slide_count": 6,
-  "rendered_now": true, "master_inheritance_ratio": 1.0,
+  "command": "render-and-see", "tool_version": "6.0.0", "status": "ok",
+  "slide_count": 6, "rendered_now": true, "master_inheritance_ratio": 1.0,
   "unused_placeholders": 0, "max_aspect_distortion_pct": 0.0,
-  "ea_font_ok": true, "notes_coverage": 1.0, "title_vertical_drift_in": 0.0,
-  "missing_source_tokens": [],
-  "pdf_geometry_eye": {"pdf_text_overlaps": [], "pdf_boundary_overflows": [], "pdf_keepout_collisions": []},
+  "ea_font_ok": true, "content_slides": 5,
+  "notes_coverage": 1.0, "notes_missing_slides": [],
+  "title_vertical_drift_in": 0.0, "missing_source_tokens": [],
+  "pdf_geometry_eye": {"pdf_text_overlaps": [], "pdf_boundary_overflows": [], "pdf_keepout_collisions": [], "inspected": true, "page_count_matches_pptx": true},
   "warnings": [], "issues": [], "passed": true
 }
 ```
@@ -70,7 +76,8 @@ python3 -B scripts/ppt_eye.py validate \
 `validate`：
 
 ```json
-{"command": "validate", "missing_contract_keys": [], "warnings": [], "issues": [], "valid": true}
+{"command": "validate", "tool_version": "6.0.0", "status": "ok",
+ "missing_contract_keys": [], "previews": ["preview/deck.pdf", "preview/slide-1.png"], "warnings": [], "issues": [], "valid": true}
 ```
 
 ## 四、从示例到成稿的对应关系

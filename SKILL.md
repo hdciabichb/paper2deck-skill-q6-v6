@@ -48,8 +48,9 @@ tags: [academic-ppt, paper-to-slides, assertion-evidence, python-pptx, pymupdf, 
   ```bash
   python3 -B /skills/weekly-skill/scripts/ppt_eye.py env-check
   python3 -B /skills/weekly-skill/scripts/ppt_eye.py deep-inspect --pptx /input/<template.pptx> [--starting /input/<start.pptx>]
-  python3 -B /skills/weekly-skill/scripts/ppt_eye.py extract-pdf-figures --pdf /input/<paper.pdf> --out-dir /app/work/extracted_figs
+  python3 -B /skills/weekly-skill/scripts/ppt_eye.py extract-pdf-figures --pdf /input/<paper.pdf> --out-dir /app/work/extracted_figs [--vec-page-dpi 150]
   ```
+  `--vec-page-dpi`（默认 150）会对**没有位图 XObject 的页面**整页栅格化兜底，输出名形如 `page3_full_150dpi.png`，条目 `kind="page_render_fallback"`、页码记入 `vector_fallback_pages[]`；矢量图仍应据图注坐标 `get_pixmap(clip=rect, dpi=200)` 精裁，兜底图只用于定位与裁剪起点。
 - **Phase 2（Req 9–24）— 写出原生 `python-pptx` 成稿与初版 `result.json`，首轮渲染扫雷**：
   ```bash
   python3 -B /skills/weekly-skill/scripts/ppt_eye.py render-and-see --pptx /app/output/<deck>.pptx --out-dir /app/work/previews --template /input/<template.pptx> [--starting /input/<start.pptx>]
@@ -59,6 +60,23 @@ tags: [academic-ppt, paper-to-slides, assertion-evidence, python-pptx, pymupdf, 
   ```bash
   python3 -B /skills/weekly-skill/scripts/ppt_eye.py validate --result /app/output/result.json --case /input/case.json --output-dir /app/output
   ```
+
+### 2.1 `render-and-see` 结果怎么看
+
+| 字段 | 通过口径 |
+| --- | --- |
+| `status` | `ok` 表示真实渲染出 PDF 且几何眼已执行；`partial` 表示缺 `soffice`/`pdftoppm` 或渲染失败，此时**只能报结构层结论**，并在 `uncertainty[]` 注明 |
+| `notes_coverage` / `notes_missing_slides` | 以**内容页（第 2 页起）**为分母；缺备注的页码直接进 `issues`，`passed=false` |
+| `ea_font_ok` | 含中文字符的 run 全都带 `<a:ea>` |
+| `master_inheritance_ratio` | 非 `Blank` 版式页占比，应为 1.0 |
+| `pdf_geometry_eye` | `null` = 未执行（不是“通过”）；非 `null` 时看三张空列表 |
+| `passed` | 仅代表**没有 `issues`**；`status=partial` 也可能是 `passed=true`，不要把两者混为一谈 |
+
+自测（合成素材，不依赖平台案例与 `soffice`）：
+
+```bash
+python3 -B -m unittest discover -s tests -v   # 6 项：env-check / deep-inspect / 抽图含矢量兜底 / 备注缺失判 fail / 全通过 / 契约与输出目录校验
+```
 
 ---
 
